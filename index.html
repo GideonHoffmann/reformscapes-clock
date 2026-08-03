@@ -283,6 +283,7 @@ function renderKiosk(app) {
           <div class="overlay-title">Point camera at staff QR code</div>
           <video class="scanner" id="scannerVideo" playsinline muted></video>
           <canvas id="scannerCanvas" class="hidden"></canvas>
+          <div class="muted" style="margin-bottom:8px;">Hold steady, about 15–20cm away, in good light</div>
           ${state.scanError ? `<div class="pin-error">${escapeHTML(state.scanError)}</div>` : ""}
           <button class="cancel-link" id="closeScannerBtn">Cancel</button>
         </div>
@@ -358,15 +359,23 @@ async function openScanner() {
 
 async function startScannerVideo() {
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
+    } catch (innerErr) {
+      // Some devices reject a strict environment-camera request — fall back to any available camera.
+      stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    }
     scanStream = stream;
     const video = document.getElementById("scannerVideo");
     if (!video) return;
+    video.setAttribute("webkit-playsinline", "true");
     video.srcObject = stream;
     await video.play();
     scanLoop();
   } catch (e) {
-    state.scanError = "Could not access the camera. Check camera permission for this browser, or use PIN/tap instead.";
+    console.error("Camera error:", e);
+    state.scanError = "Could not access the camera (" + (e && e.name ? e.name : "unknown error") + "). Check camera permission for this browser, or use PIN/tap instead.";
     render();
   }
 }
@@ -384,10 +393,10 @@ function scanLoop() {
   if (!video || !canvas || !window.jsQR) { scanRAF = requestAnimationFrame(scanLoop); return; }
   if (video.readyState === video.HAVE_ENOUGH_DATA) {
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const code = window.jsQR(imageData.data, imageData.width, imageData.height);
+    const code = window.jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: "attemptBoth" });
     if (code && code.data) { handleScannedCode(code.data); return; }
   }
   scanRAF = requestAnimationFrame(scanLoop);
